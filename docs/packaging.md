@@ -227,11 +227,75 @@ e9patch and the trampoline go through the same container, so
 `scripts/dev-setup.sh` on a modern distro produces a fully shippable payload and
 `make-release.sh` passes without any escape hatch. CI runs the identical code
 path — its jobs have no `container:` of their own and no package list to drift.
-Tag `v*` to trigger a release.
 
 `--allow-newer-glibc` skips the floor check if you deliberately built natively
 with `AAC_NO_CONTAINER=1` / `FFMPEG_NO_CONTAINER=1`; it prints a loud warning and
 the result must never be handed to anyone.
+
+## Automated releases
+
+`.github/workflows/ci.yml` runs lint, Python tests, toolchain checks and the
+release tooling tests. On `master`, a successful run calls the reusable
+`.github/workflows/release.yml`, which builds FFmpeg, e9patch, the trampoline and
+the bundled Python modules. Pull requests cannot publish.
+
+`release.config.mjs` configures semantic-release to analyze Conventional Commits
+since the previous `vX.Y.Z` tag. The project's custom rules map `fix:`, `feat:`
+and `perf:` to a patch increment (`1.2.3` → `1.2.4`). A breaking change marked
+with `!` or a `BREAKING CHANGE:` footer selects a minor increment and resets the
+patch version (`1.2.3` → `1.3.0`); it never selects a major increment. Multiple
+commits produce one increment per release, with breaking changes taking priority.
+Documentation and maintenance commits alone produce no release. With no existing version tag,
+the first release is `1.0.0`; this version describes the AAC fix, not Resolve.
+
+The prepare hook runs `scripts/prepare-release.sh VERSION`. It builds the bundle
+in `dist/github/`, checks its manifest in an isolated extracted directory and
+verifies that an unsupported target is refused without modification. A failure
+stops release preparation before any new tag or publication. After preparation,
+semantic-release pushes the version tag and publishes release notes, the
+`.tar.gz` bundle and its `.tar.gz.sha256` file on GitHub. No npm package is
+published, and no generated release commit is added to the branch.
+
+The publishing job has explicit `contents: write` permission and uses the
+repository's `GITHUB_TOKEN`; a separate personal access token is unnecessary.
+Publication happens in the same workflow because tags created with
+`GITHUB_TOKEN` do not start a second release workflow. Release runs are serialized
+and are never automatically cancelled during publication.
+
+Maintainers push a Conventional Commit to `master`; do not create a version tag
+manually. To retry after a transient CI failure, rerun the failed run or use
+**Actions → ci → Run workflow** on `master`. If failure occurred after a version
+tag was pushed, inspect that tag and its GitHub Release first: a rerun does not
+automatically repair a partially published release.
+
+To check the release tooling locally, use the Node version from `.node-version`:
+
+```sh
+npm ci --ignore-scripts
+npm run test:release
+```
+
+The lifecycle tests use temporary local Git repositories and do not publish to
+GitHub. To check a complete package after building the payload:
+
+```sh
+scripts/prepare-release.sh 1.0.0
+```
+
+This command only creates and checks local files. Move an existing `dist/github/`
+directory aside before preparing another bundle; the hook refuses to mix older
+artifacts into a new release. `npm run release` is the actual publishing command
+and is intended for CI.
+
+The release dependencies are locked and installed with lifecycle scripts
+disabled. The dependency audit on 2026-12-29 reports 18 vulnerabilities
+(14 moderate, four high) through semantic-release's transitive npm publishing
+dependencies, including npm's bundled archive/parser utilities. This workflow
+does not configure or execute `@semantic-release/npm`; these dependencies are
+also excluded from the downloadable bundle. This limits exposure but does not
+make the dependency audit clean. Recheck upstream fixes when updating the locked
+tooling; do not apply `npm audit fix --force`, which currently proposes a major
+downgrade of semantic-release.
 
 ## Requirements
 

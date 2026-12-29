@@ -8,15 +8,24 @@ without giving anything else up.
 
 ## Step-by-step setup
 
-1. **Check the requirements and unpack the release.** You need **Python 3.10+**,
+1. **Download and verify the latest release.** Open
+   [GitHub Releases](https://github.com/digikwal/resolve-aacfix/releases/latest)
+   and download both the Linux `.tar.gz` bundle and its `.tar.gz.sha256` file
+   into the same directory. You need **Python 3.10+**,
    `binutils` (`readelf`) and `procps` (`pgrep`). Versioned Python commands such as
    `python3.11` are detected automatically; the Python modules and patching payload
-   are bundled in [release archives](../../releases).
+   are bundled. Installing a release needs no Git, Docker, compiler or Node.js.
 
    ```sh
-   tar -xzf resolve-aacfix-*.tar.gz
-   cd resolve-aacfix-*
+   # Replace VERSION with the release version you downloaded.
+   sha256sum -c resolve-aacfix-VERSION-linux-x86_64.tar.gz.sha256
+   tar -xzf resolve-aacfix-VERSION-linux-x86_64.tar.gz
+   cd resolve-aacfix-VERSION-linux-x86_64
    ```
+
+   Continue only if the checksum reports `OK`. If the releases page is empty,
+   the first automated release has not finished yet; source builds are described
+   below.
 
 2. **Check the installed version and AAC state before making changes.**
 
@@ -215,7 +224,7 @@ Needs `fakeroot`, `dpkg-deb`, `curl`, and roughly 8 GB of free disk.
 ## Building from source
 
 ```sh
-git clone https://github.com/josephg/resolve-aacfix && cd resolve-aacfix
+git clone https://github.com/digikwal/resolve-aacfix.git && cd resolve-aacfix
 scripts/dev-setup.sh          # e9patch + trampoline, capstone/pyelftools, FFmpeg
 sudo ./aac-fix install
 ```
@@ -229,6 +238,31 @@ where Resolve runs perfectly well. So `build-ffmpeg.sh` runs the compile inside 
 glibc floor of what it produced and fails if it is too high — locally and in CI
 alike. That needs `docker` or `podman`; see
 [`docs/ffmpeg-libs.md`](docs/ffmpeg-libs.md#targeting-glibc-228).
+
+## Automated GitHub releases
+
+Pushes to `master` run lint, Python tests, toolchain checks and release tests.
+After those pass, CI builds the bundled dependencies and runs **semantic-release**.
+Conventional Commit messages determine the fix's version independently of the
+Resolve version:
+
+- `fix: ...`, `feat: ...` and `perf: ...` increase the patch version by one
+  (for example, `1.2.3` → `1.2.4`).
+- A breaking change marked with `!` (such as `fix!: ...`) or a
+  `BREAKING CHANGE:` footer increases the minor version and resets the patch
+  version (for example, `1.2.3` → `1.3.0`).
+- Documentation and maintenance commits alone do not create a release.
+
+Each release increments the version once, regardless of the number of commits;
+any breaking change in that release selects the minor increment. This is the
+project's custom version policy; breaking changes do not increment the major version.
+
+Without an existing release tag, the first release is `1.0.0`. CI packages and
+smoke-tests the exact archive before creating a `vX.Y.Z` tag and publishing a
+GitHub Release with release notes, the Linux bundle and its SHA-256 checksum.
+Pull requests run the checks without publishing. Node.js is only used for this
+maintainer tooling. See [release maintenance](docs/packaging.md#automated-releases)
+for the workflow and local checks.
 
 ## Documentation
 

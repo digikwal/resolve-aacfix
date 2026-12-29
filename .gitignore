@@ -5,6 +5,7 @@
 # Build scratch
 /_ffmpeg/
 /dist/
+/node_modules/
 /testdata/
 __pycache__/
 *.pyc
