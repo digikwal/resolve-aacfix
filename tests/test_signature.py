@@ -112,3 +112,15 @@ def test_equal_length_edit_is_enforced():
     # An in-place edit of a different length would shift every following byte.
     with pytest.raises(ValueError, match="length"):
         Signature(name="t", pattern="90", orig=b"\x01\x02", new=b"\x03")
+
+
+def test_alternative_layouts_are_unique_as_a_set():
+    signature = Signature(name="variants", pattern="aa bb", alternatives=("cc dd",))
+    assert signature.locate(b"\xcc\xdd", FakeElfMap(2)) == 0
+    with pytest.raises(LookupError, match="ambiguous"):
+        signature.locate(b"\xaa\xbb\xcc\xdd", FakeElfMap(4))
+
+
+def test_overlapping_identical_alternative_is_one_hit():
+    signature = Signature(name="variants", pattern="aa bb", alternatives=("aa bb",))
+    assert signature.locate(b"\xaa\xbb", FakeElfMap(2)) == 0

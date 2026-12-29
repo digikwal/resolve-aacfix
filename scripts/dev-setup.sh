@@ -5,11 +5,8 @@
 #
 #   scripts/dev-setup.sh [e9patch] [pylibs] [ffmpeg]      (default: all)
 #
-# This is the local equivalent of .github/workflows/release.yml.  The one thing
-# it deliberately does NOT reproduce is the release's old-glibc container: libs
-# built here carry your distro's glibc requirement and are fine for local
-# testing, but are not what should be shipped.  scripts/check-elf-compat.sh
-# will tell you.
+# This is the local equivalent of .github/workflows/release.yml, with the same
+# old-glibc container and compatibility checks as the release.
 #
 set -euo pipefail
 
@@ -100,6 +97,8 @@ check_trampoline() {
 
 do_pylibs() {
     need python3
+    python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || \
+        die 'Vendoring requires Python 3.10 or newer; use a newer python3 interpreter.'
     local dst="$ROOT/vendor/pylibs" tmp
     tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' RETURN
     info "Vendoring capstone + pyelftools"
@@ -130,6 +129,8 @@ do_ffmpeg() {
         mkdir -p "$(dirname "$src")"
         git clone -q --depth 1 --branch "$FFMPEG_TAG" "$FFMPEG_REPO" "$src"
     fi
+    git -C "$src" fetch -q --depth 1 origin "$FFMPEG_COMMIT"
+    git -C "$src" checkout -q --detach "$FFMPEG_COMMIT"
     # Re-apply the AV3A backport from scratch each time, so a half-applied tree
     # from an interrupted run can't silently produce a lib without AV3A.
     info "Applying the AV3A demuxer backport"
@@ -143,10 +144,13 @@ do_ffmpeg() {
         "$ROOT/src/ffmpeg/build-ffmpeg.sh"
 
     mkdir -p "$ROOT/prebuilt/ffmpeg-aac"
-    local lib
-    for lib in $FFMPEG_LIBS; do
-        cp -f "$prefix/lib/$lib" "$ROOT/prebuilt/ffmpeg-aac/$lib"
-        msg "prebuilt/ffmpeg-aac/$lib"
+    local i
+    local -a source_libs target_libs
+    read -r -a source_libs <<< "$FFMPEG_SOURCE_LIBS"
+    read -r -a target_libs <<< "$FFMPEG_LIBS"
+    for i in "${!target_libs[@]}"; do
+        cp -f "$prefix/lib/${source_libs[$i]}" "$ROOT/prebuilt/ffmpeg-aac/${target_libs[$i]}"
+        msg "prebuilt/ffmpeg-aac/${target_libs[$i]} (from ${source_libs[$i]})"
     done
     "$ROOT/scripts/check-ffmpeg-libs.sh" "$ROOT/prebuilt/ffmpeg-aac"
 }

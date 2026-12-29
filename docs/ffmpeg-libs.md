@@ -2,7 +2,8 @@
 
 Half the fix. Blackmagic's bundled FFmpeg has the AAC decoder compiled out, so a
 patched `bin/resolve` would ask for a decoder that does not exist. These four
-libraries put it back without changing anything else.
+libraries put it back and include upstream security fixes from the maintained
+FFmpeg 6.1 branch.
 
 ```
 libavcodec.so.60.3.100     libavformat.so.60.3.100
@@ -13,12 +14,18 @@ libavutil.so.58.2.100      libswscale.so.7.1.100
 
 ## Which FFmpeg
 
-The bundled sonames are `libavcodec.so.60.3.100`, `libavformat.so.60.3.100`,
-`libavutil.so.58.2.100`, `libswscale.so.7.1.100` — that is FFmpeg **6.0**.
-`n6.0.1` is the last 6.0.x patch release and carries byte-identical library
-version numbers, so that is what we build. Same filenames, same sonames, same
-`LIBAVCODEC_60`-style version nodes: Resolve's existing symlinks keep pointing at
-the same names and nothing else in the install notices.
+Resolve's filenames identify its FFmpeg **6.0** build. We build **6.1.7**, pinned
+to commit `64f08760e20e4b48b5278f1cc1f8829f3c198f5c`, to include later security
+fixes, including CVE-2024-7055 in the PNM decoder. Sources:
+[FFmpeg releases](https://ffmpeg.org/download.html),
+[security advisories](https://ffmpeg.org/security.html).
+
+6.1 retains the shared-library ABI majors 60/60/58/7 and `LIBAVCODEC_60`-style
+symbol version nodes. Its files are libavcodec.so.60.31.102,
+libavformat.so.60.16.101, libavutil.so.58.29.100 and libswscale.so.7.5.100.
+Packaging copies these under Resolve's original filenames; it does not change
+their SONAMEs or pretend their runtime version is 6.0. Existing Resolve symlinks
+therefore keep working. `aac-fix check` verifies the target's ABI before use.
 
 ## The configure line
 
@@ -45,8 +52,8 @@ stripping flags, reduced to only their `ac3` halves:
 
 So AAC decode, encode, parse, mux and demux come back, and AC-3 stays exactly as
 Blackmagic had it — decoder on, encoder and muxer and demuxer off. Keeping the
-rest identical is the point: this is meant to be the same library with one
-configure change, not a different FFmpeg that happens to fit.
+configure restrictions avoids enabling the AC-3 encoders and muxers that
+Blackmagic removed. The code itself also includes the 6.1 branch's fixes.
 
 `scripts/check-ffmpeg-libs.sh` asserts all of that on every release build,
 functionally — it `dlopen`s the libraries and asks them, because FFmpeg's codec
@@ -79,8 +86,10 @@ nothing would notice until a user opened one.
 
 - `libavcodec/av3a.h` — header-only tables
 - `libavformat/av3adec.c` — the demuxer, ported from the `FFInputFormat` API back
-  to 6.0's `AVInputFormat`, plus a short-buffer guard in `av3a_probe`
-- `AV_CODEC_ID_AVS3DA` appended after `AV_CODEC_ID_RKA`, giving **86119**
+  to 6.1's `AVInputFormat`, plus a short-buffer guard in `av3a_probe`
+- `AV_CODEC_ID_AVS3DA` assigned Blackmagic's private value **86119**
+- upstream 6.1's new AC4/OSQ IDs relocated to **0x15800/0x15801**, avoiding
+  their collision with Blackmagic's AVS3DA ID. All pre-6.1 IDs stay unchanged.
 
 86119 is not an arbitrary choice — it is the exact id Blackmagic used, read out of
 the `AVCodecDescriptor` in their bundled build, with the same `name`, `long_name`
@@ -178,13 +187,15 @@ Blackmagic's are the three AVS3 helpers discussed above.
 ## Building them
 
 ```sh
-scripts/dev-setup.sh ffmpeg      # clone n6.0.1, apply the patch, build, verify
+scripts/dev-setup.sh ffmpeg      # clone pinned n6.1.7, apply the patch, build, verify
 ```
 
 Or by hand:
 
 ```sh
-git clone --branch n6.0.1 https://github.com/FFmpeg/FFmpeg _ffmpeg/src
+. scripts/versions.sh
+git clone --branch "$FFMPEG_TAG" https://github.com/FFmpeg/FFmpeg _ffmpeg/src
+git -C _ffmpeg/src checkout --detach "$FFMPEG_COMMIT"
 git -C _ffmpeg/src apply "$PWD/src/ffmpeg/patches/0001-av3a-demuxer-backport.patch"
 FFMPEG_SRC=_ffmpeg/src ./src/ffmpeg/build-ffmpeg.sh
 ```

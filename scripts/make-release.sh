@@ -58,6 +58,7 @@ else
         --exclude=dist --exclude=_ffmpeg --exclude=__pycache__ \
         --exclude='*.pyc' --exclude='*.so' --exclude=testdata \
         --exclude=.pytest_cache --exclude=.ruff_cache --exclude='*.whl' \
+        --exclude='DaVinci_Resolve_Studio_*' \
         . ) | tar -x -C "$DEST"
 fi
 

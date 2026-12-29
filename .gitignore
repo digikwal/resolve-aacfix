@@ -24,3 +24,4 @@ resolve.orig
 *.aac-orig
 *.run
 *.deb
+/DaVinci_Resolve_Studio_*/

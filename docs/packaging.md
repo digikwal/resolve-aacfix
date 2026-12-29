@@ -20,6 +20,10 @@ installer tree, or a scratch copy.
 aac-patch-tree apply  [--originals keep|remove] [--no-mkv] [-v] <ROOT>
 aac-patch-tree revert <ROOT>
 aac-patch-tree status <ROOT>
+aac-patch-tree info <ROOT>          # installed version and initial AAC state
+aac-patch-tree check <ROOT>
+aac-patch-tree recover <ROOT>
+aac-patch-tree repair [--installer FILE|DIR] [--yes] <ROOT>
 
 aac-fix install   [RESOLVE_ROOT]     # default /opt/resolve; re-execs via sudo if needed
 aac-fix status    [RESOLVE_ROOT]
@@ -65,6 +69,12 @@ already-patched binary to deal with.
 Everything below exists because the tool writes into a working Resolve install.
 If you change this code, keep them.
 
+- **Version display is read-only.** Startup reads corroborated release/build and
+  edition strings directly from the installed ELF in bounded chunks. It never
+  launches Resolve or guesses from a filename or the latest supported version.
+  Missing/conflicting metadata remains unknown. Version display is informative;
+  patch signatures, ABI checks and repair build fingerprints remain authoritative.
+
 - **Locate before write.** Every patch site is resolved by signature first. A
   missing *or ambiguous* site aborts before anything is touched. More than one
   match is an error, never "take the first" — a build we cannot identify must stop
@@ -74,15 +84,52 @@ If you change this code, keep them.
   for, and deletes the output if they disagree. A binary with only some gates
   installed is worse than no binary: a redirect can jump into a gate that was
   never installed.
-- **Atomic everything.** The patched binary is written to `bin/resolve.aac-tmp`
-  and renamed. Backups are written to `.tmp` and renamed. A `cp` interrupted by
-  Ctrl-C, a full disk, or an OOM kill must never leave a truncated backup that a
-  later `revert` would install over a working binary.
+- **Recoverable transaction.** `aacpatch.transaction` locks the target directory,
+  stages all five live files and their backups on the target filesystem, then
+  writes and syncs a checksum-protected rollback journal before replacing any
+  installed file. Ordinary errors and Ctrl-C restore the previous set. A forced
+  kill/power loss requires `aac-fix recover` before launching Resolve; an install
+  encountering a journal waits for explicit acknowledgement before recovery.
+  Per-file renames are atomic; the entire multi-file commit is not. Resolve must
+  remain closed, and its process is checked again immediately before commit.
 - **Backups are verified before use.** `revert` checks that the kept original is
   a valid, complete, unpatched ELF, and matches the SHA-256 recorded beside it,
   before restoring it. If it does not, it refuses and leaves the current binary
   alone. Restoring a truncated backup over a working install is the worst thing
   this tool could do.
+- **Backups belong to one installation.** `bin/.aac-fix-state.json` binds hashes
+  of all five installed files to all five originals. Vendor upgrades invalidate
+  that binding: revert refuses a downgrade, while apply from a new stock binary
+  refreshes every backup in staging. Legacy unbound backups are never restored.
+  The repair path reads five originals from a matching installer instead, confirms
+  the plan with the user, and rebuilds the patch and all backups in staging.
+
+## Repairing legacy installs
+
+`aacpatch.repair` detects a patched binary without a record, unbound backups and
+missing/truncated or non-stock libraries. Detection also checks all four libraries
+when a vendor upgrade has replaced the patched binary, preventing a mixed set from
+being adopted as clean originals. Unknown cases require a reference installer.
+
+The source can be an original `.run`, a directory with exactly one `.run`, or an
+extracted tree. SquashFS offsets are derived from a bounded header scan with
+superblock bounds checks. `unsquashfs -cat` streams only the five allowlisted paths
+to private temporary files: no archive member may choose a host extraction path.
+The supplied installer and its scripts are never executed. Extraction subprocesses
+are terminated and temporary files removed on failure or cancellation.
+
+Identity uses the GNU build ID when present. Resolve 21.2.2 lacks one, so repair
+hashes the complete `.rodata` section instead; the stock and e9patched binaries
+were verified to have the same section fingerprint. Different builds, truncated
+fingerprints, patched source ELFs, non-stock source libraries and unsupported
+signatures/ABIs are rejected. Identity is not a signature/authenticity guarantee.
+
+Repair previews its scope and requires `REPAIR` interactively, or `--yes` plus
+an explicitly supplied `--installer` for unattended operation. Preparation still
+uses the original transaction journal, including rollback to the *previous partial
+state* on an error. On success, the kept originals come from the reference source,
+so later uninstall restores a clean matching installation. Repair records the
+source binary SHA-256 and build identity alongside the normal installation hashes.
 - **A refused patch leaves nothing behind.** Including the 653 MB backup it took
   earlier in the same run. The most likely reason to hit a refusal is a Resolve
   version this tool does not know, and the user should be able to retry a newer
@@ -155,7 +202,7 @@ src/trampoline/aacadd.c      the patch itself
 src/ffmpeg/                  build recipe + AV3A backport patch
 vendor/e9patch/{e9patch,e9tool}    built by CI
 vendor/aacadd                      compiled trampoline
-vendor/pylibs/{capstone,elftools}  so a release needs only python3
+vendor/pylibs/{capstone,elftools}  bundled modules for Python 3.10+
 prebuilt/ffmpeg-aac/*.so           built by CI
 tools/  docs/  scripts/  tests/
 ```
@@ -188,7 +235,8 @@ the result must never be handed to anyone.
 
 ## Requirements
 
-**To install from a release tarball:** `python3` and `binutils` (for `readelf`).
+**To install from a release tarball:** Python 3.10+, `binutils` (for `readelf`)
+and `procps` (for `pgrep`). Versioned Python commands are detected automatically.
 capstone, pyelftools, e9patch and the FFmpeg libraries are all bundled.
 
 **To run from a git checkout:** additionally `capstone` and `pyelftools`, or run

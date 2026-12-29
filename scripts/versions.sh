@@ -9,10 +9,12 @@
 E9PATCH_REPO=https://github.com/GJDuck/e9patch
 E9PATCH_COMMIT=682ab1f7f0480aa45edf1fd94457e5ee2dd01043
 
-# FFmpeg 6.0.1 -- the last 6.0.x, and the one whose library version numbers are
-# byte-identical to the ones Blackmagic bundles (libavcodec.so.60.3.100 etc).
+# Maintained FFmpeg 6.1 release, with the same shared-library ABI majors as 6.0.
+# Full commit pin; package filenames remain those Resolve's soname links target.
 FFMPEG_REPO=https://github.com/FFmpeg/FFmpeg
-FFMPEG_TAG=n6.0.1
+FFMPEG_TAG=n6.1.7
+FFMPEG_COMMIT=64f08760e20e4b48b5278f1cc1f8829f3c198f5c
+FFMPEG_SOURCE_LIBS="libavcodec.so.60.31.102 libavformat.so.60.16.101 libavutil.so.58.29.100 libswscale.so.7.5.100"
 
 # Highest glibc symbol version the shipped binaries may reference.  Resolve's
 # own binary tops out at GLIBC_2.27, and Blackmagic's supported baseline for

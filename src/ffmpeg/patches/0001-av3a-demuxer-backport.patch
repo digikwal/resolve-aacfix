@@ -1,6 +1,6 @@
 diff --git a/libavcodec/av3a.h b/libavcodec/av3a.h
 new file mode 100644
-index 0000000000..ff2d819943
+index 0000000..ff2d819
 --- /dev/null
 +++ b/libavcodec/av3a.h
 @@ -0,0 +1,315 @@
@@ -320,10 +320,10 @@ index 0000000000..ff2d819943
 +};
 +#endif /* AVCODEC_AV3A_H */
 diff --git a/libavcodec/codec_desc.c b/libavcodec/codec_desc.c
-index 199f62df15..92a1791e06 100644
+index f556bb9..98bce76 100644
 --- a/libavcodec/codec_desc.c
 +++ b/libavcodec/codec_desc.c
-@@ -3367,6 +3367,13 @@ static const AVCodecDescriptor codec_descriptors[] = {
+@@ -3406,6 +3406,13 @@ static const AVCodecDescriptor codec_descriptors[] = {
          .long_name = NULL_IF_CONFIG_SMALL("RKA (RK Audio)"),
          .props     = AV_CODEC_PROP_INTRA_ONLY | AV_CODEC_PROP_LOSSY | AV_CODEC_PROP_LOSSLESS,
      },
@@ -334,26 +334,30 @@ index 199f62df15..92a1791e06 100644
 +        .long_name = NULL_IF_CONFIG_SMALL("AVS3-P3 3D Audio/Audio Vivid bitstream"),
 +        .props     = AV_CODEC_PROP_LOSSY | AV_CODEC_PROP_LOSSLESS,
 +    },
- 
-     /* subtitle codecs */
      {
+         .id        = AV_CODEC_ID_AC4,
+         .type      = AVMEDIA_TYPE_AUDIO,
 diff --git a/libavcodec/codec_id.h b/libavcodec/codec_id.h
-index 89a4a0cb89..ff0719c640 100644
+index 29b410b..6fdb9fd 100644
 --- a/libavcodec/codec_id.h
 +++ b/libavcodec/codec_id.h
-@@ -538,6 +538,7 @@ enum AVCodecID {
+@@ -542,7 +542,10 @@ enum AVCodecID {
      AV_CODEC_ID_FTR,
      AV_CODEC_ID_WAVARC,
      AV_CODEC_ID_RKA,
-+    AV_CODEC_ID_AVS3DA,
+-    AV_CODEC_ID_AC4,
++    /* Resolve's private AVS3DA id occupies upstream AC4's slot. Keep all
++     * pre-6.1 ids stable; relocate the two newly added 6.1 audio codecs. */
++    AV_CODEC_ID_AVS3DA = 86119,
++    AV_CODEC_ID_AC4 = 0x15800,
+     AV_CODEC_ID_OSQ,
  
      /* subtitle codecs */
-     AV_CODEC_ID_FIRST_SUBTITLE = 0x17000,          ///< A dummy ID pointing at the start of subtitle codecs.
 diff --git a/libavformat/Makefile b/libavformat/Makefile
-index 47bbbbfb2a..e9a80c82ef 100644
+index d88d409..5b7bdd3 100644
 --- a/libavformat/Makefile
 +++ b/libavformat/Makefile
-@@ -133,6 +133,7 @@ OBJS-$(CONFIG_AVI_DEMUXER)               += avidec.o
+@@ -135,6 +135,7 @@ OBJS-$(CONFIG_AVI_DEMUXER)               += avidec.o
  OBJS-$(CONFIG_AVI_MUXER)                 += avienc.o mpegtsenc.o avlanguage.o rawutils.o
  OBJS-$(CONFIG_AVM2_MUXER)                += swfenc.o swf.o
  OBJS-$(CONFIG_AVR_DEMUXER)               += avr.o pcm.o
@@ -362,10 +366,10 @@ index 47bbbbfb2a..e9a80c82ef 100644
  OBJS-$(CONFIG_AVS2_DEMUXER)              += avs2dec.o rawdec.o
  OBJS-$(CONFIG_AVS2_MUXER)                += rawenc.o
 diff --git a/libavformat/allformats.c b/libavformat/allformats.c
-index cb5b69e9cd..12fdc75bad 100644
+index d4b505a..9fd84ae 100644
 --- a/libavformat/allformats.c
 +++ b/libavformat/allformats.c
-@@ -90,6 +90,7 @@ extern const FFOutputFormat ff_avif_muxer;
+@@ -92,6 +92,7 @@ extern const FFOutputFormat ff_avif_muxer;
  extern const AVInputFormat  ff_avisynth_demuxer;
  extern const FFOutputFormat ff_avm2_muxer;
  extern const AVInputFormat  ff_avr_demuxer;
@@ -375,7 +379,7 @@ index cb5b69e9cd..12fdc75bad 100644
  extern const FFOutputFormat ff_avs2_muxer;
 diff --git a/libavformat/av3adec.c b/libavformat/av3adec.c
 new file mode 100644
-index 0000000000..1252a9a403
+index 0000000..1252a9a
 --- /dev/null
 +++ b/libavformat/av3adec.c
 @@ -0,0 +1,485 @@

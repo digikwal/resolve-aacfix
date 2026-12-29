@@ -53,7 +53,9 @@ jobs:
       # RUNPATH, AAC present, AC-3 encoder still absent, AV3A backport applied,
       # LGPL-only, and the glibc floor.
       - name: verify
-        run: ./scripts/check-ffmpeg-libs.sh prebuilt/ffmpeg-aac
+        run: |
+          ./scripts/check-ffmpeg-libs.sh prebuilt/ffmpeg-aac
+          ./scripts/check-ffmpeg-decode.sh prebuilt/ffmpeg-aac _ffmpeg/install/include
 
       - uses: actions/upload-artifact@v4
         with:
@@ -135,8 +137,10 @@ jobs:
         run: chmod +x vendor/e9patch/e9patch vendor/e9patch/e9tool
 
       - name: build tarball
+        env:
+          RELEASE_VERSION: ${{ github.event.inputs.version }}
         run: |
-          VER="${{ github.event.inputs.version }}"
+          VER="$RELEASE_VERSION"
           [ -n "$VER" ] || VER="$(git describe --tags --always)"
           ./scripts/make-release.sh -o dist "$VER"
 
@@ -153,14 +157,14 @@ jobs:
           mkdir -p /tmp/fake/bin /tmp/fake/libs && cp /bin/bash /tmp/fake/bin/resolve
           out="$("$pkg/aac-patch-tree" status /tmp/fake 2>&1)" || true
           echo "$out"
-          echo "$out" | grep -q 'binary:  original'
+          echo "$out" | grep -q 'Binary.*original'
           set +e
           "$pkg/aac-patch-tree" apply /tmp/fake > /tmp/apply.log 2>&1
           rc=$?
           set -e
           cat /tmp/apply.log
           test $rc -ne 0
-          grep -q 'cannot locate a patch site' /tmp/apply.log
+          grep -q 'Original installer required' /tmp/apply.log
           # A refusal must leave the tree exactly as it was found -- no partial
           # output, and no 653MB backup stranded from the run that failed.
           test ! -e /tmp/fake/bin/resolve.aac-tmp
@@ -193,7 +197,7 @@ jobs:
             sudo ./aac-fix uninstall        # restores the originals
             ```
 
-            Needs only `python3` and `binutils` — capstone, pyelftools, e9patch
+            Needs Python 3.10 or newer, `procps` and `binutils` — capstone, pyelftools, e9patch
             and the AAC-enabled FFmpeg libraries are all bundled. Everything is
             built here in a Rocky Linux 8 container (glibc 2.28), so it loads on
             any platform Resolve 21 itself supports.

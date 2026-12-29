@@ -93,10 +93,16 @@ def resolve_addresses(buf, em):
     g3a = _sig("gate3a_fetch").locate(buf, em)
     g3b = _sig("gate3b_attach").locate(buf, em)
     g3c = _sig("gate3c_sizegate").locate(buf, em)
+    dispatch = next(cs.disasm(buf[g1:g1 + 7], va(g1), count=1), None)
+    registers = {"r15d": 15, "r12d": 12}
+    if dispatch is None or dispatch.mnemonic != "cmp" or \
+            dispatch.op_str.split(",")[0] not in registers:
+        raise LookupError("unsupported QuickTime dispatch register")
 
     return {
         # gate1: match the '.mp3' cmp; AAC -> FFmpeg handler (the '.mp3' je target)
         "g1_site":    va(g1),
+        "g1_register": registers[dispatch.op_str.split(",")[0]],
         "g1_target":  target_of(g1 + 7, {"je"}),
         # gate2: after the insert_range call; rbx = map; call target = insert_range
         "after_call": va(g2 + 18),
@@ -194,7 +200,7 @@ def build_patch_args(a, mkv_addrs=None, probe_addr=None, mkv=False,
 
     args = [
         "-M", f"addr={a['g1_site']:#x}",
-        "-P", R("r15", AAC_FOURCC,   a["g1_target"]),
+        "-P", R(f"r{a['g1_register']}", AAC_FOURCC, a["g1_target"]),
         "-M", f"addr={a['a_site']:#x}",
         "-P", R("rcx", AAC_CODEC_ID, a["fetch"]),
         "-M", f"addr={a['b_site']:#x}",
@@ -226,6 +232,8 @@ def build_patch_args(a, mkv_addrs=None, probe_addr=None, mkv=False,
 def apply(src, out, probe_addr=None, mkv=False, probe_tag=1, probe_reg="r15"):
     buf = open(src, "rb").read()
     em = ElfMap(src)
+    if em.machine != "EM_X86_64" or em.is_pie:
+        raise LookupError("expected a Linux x86-64 non-PIE Resolve Studio binary")
     a = resolve_addresses(buf, em)                 # raises if a site is missing
     mkv_addrs = resolve_mkv(buf, em) if mkv else None
     compile_trampoline()

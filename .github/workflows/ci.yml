@@ -32,15 +32,21 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.10', '3.14']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: '3.11' }
+        with: { python-version: '${{ matrix.python }}' }
 
       # The vendored pylibs are what a release ships, so test against them
       # rather than against whatever pip happens to install.
       - name: vendor python deps
         run: ./scripts/dev-setup.sh pylibs
+
+      - name: repair extraction test tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq squashfs-tools
 
       - name: pytest
         run: |

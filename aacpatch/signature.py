@@ -96,6 +96,7 @@ class Signature:
     #   additive -> Phase 3 (e9patch), not part of the destructive set
     #   ref      -> located only, to feed a computed site (never written)
     kind: str = "static"
+    alternatives: tuple[str, ...] = ()
     _pm: tuple = field(default=None, repr=False)
 
     def __post_init__(self):
@@ -106,21 +107,21 @@ class Signature:
 
     def locate(self, buf, elfmap):
         """Return the single match file offset, or raise on 0 / >1 matches."""
-        pat, mask = self._pm
         ranges = (elfmap.exec_ranges() if self.where == "exec"
                   else elfmap.ro_ranges())
-        hits = []
-        for foff, size, _va in ranges:
-            seg = buf[foff:foff + size]
-            hits.extend(_find_all_masked(seg, pat, mask, foff))
-            if len(hits) > 1:
-                break
+        hits = set()
+        for pat, mask in (self._pm, *(parse_pattern(p) for p in self.alternatives)):
+            for foff, size, _va in ranges:
+                seg = buf[foff:foff + size]
+                hits.update(_find_all_masked(seg, pat, mask, foff))
+                if len(hits) > 1:
+                    break
         if len(hits) == 0:
             raise LookupError(f"{self.name}: pattern not found")
         if len(hits) > 1:
             raise LookupError(f"{self.name}: ambiguous, {len(hits)} matches "
-                              f"at {[hex(h) for h in hits]}")
-        off = hits[0]
+                              f"at {[hex(h) for h in sorted(hits)]}")
+        off = next(iter(hits))
         # Re-check the decoded instruction at the hit, so a coincidental byte
         # match can't slip through.  This used to be documented but never run
         # (only the diagnostic CLI called it), which meant the verifiers on the

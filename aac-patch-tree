@@ -17,6 +17,10 @@
 #   aac-patch-tree apply  [--originals keep|remove] [--no-mkv] [-v] <ROOT>
 #   aac-patch-tree revert <ROOT>
 #   aac-patch-tree status <ROOT>
+#   aac-patch-tree info <ROOT>      show installed version and initial AAC state
+#   aac-patch-tree check <ROOT>     inspect signatures and FFmpeg ABI without writing
+#   aac-patch-tree recover <ROOT>   restore an interrupted operation
+#   aac-patch-tree repair [--installer FILE|DIR] [--yes] <ROOT>
 #
 # --originals keep    (default) leave the untouched originals in the tree as
 #                     bin/resolve.aac-orig and libs/_bmd_orig/, so `revert`
@@ -33,6 +37,8 @@ SELF="$(readlink -f "$0")"
 # siblings of this script, both in a git checkout and in a release tarball.
 PKG="$(cd "$(dirname "$SELF")" && pwd)"
 REPO="$PKG"
+# shellcheck source=scripts/terminal.sh
+. "$PKG/scripts/terminal.sh"
 
 # --- toolchain / payload ------------------------------------------------
 # These select an executable (e9tool), code compiled into /opt/resolve/bin/resolve
@@ -44,7 +50,7 @@ if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && \
    [ -z "${AAC_ALLOW_ENV_OVERRIDE:-}" ]; then
     for _v in AAC_E9TOOL AAC_TRAMPOLINE AAC_LIBS; do
         if [ -n "$(eval "printf '%s' \"\${$_v:-}\"")" ]; then
-            printf '\033[33m[warn]\033[0m ignoring %s (running as root via sudo)\n' "$_v" >&2
+            warn "Ignoring $_v (running as root via sudo)."
             unset "$_v"
         fi
     done
@@ -64,43 +70,14 @@ KEEP=keep
 MKV=1
 VERBOSE=0
 
-msg()  { printf '  %s\n' "$*"; }
-info() { printf '\033[1m==>\033[0m %s\n' "$*"; }
-warn() { printf '\033[33m[warn]\033[0m %s\n' "$*" >&2; }
-die()  { printf '\033[31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
 
-need_cmd() { command -v "$1" >/dev/null 2>&1 || die "missing required command: $1"; }
+need_cmd() {
+    while ! command -v "$1" >/dev/null 2>&1; do
+        wait_for_user "Install the required command '$1' in another terminal."
+    done
+}
 sha()    { sha256sum "$1" | cut -d' ' -f1; }
 sha_eq() { [ -e "$1" ] && [ -e "$2" ] && [ "$(sha "$1")" = "$(sha "$2")" ]; }
-
-# Does this libavcodec actually provide an AAC decoder?
-#
-# NOT "is it byte-identical to the copy we ship" -- that reports any other
-# AAC-enabled build, including one from an earlier release of this tool, as
-# though AAC were missing.  Ask the library instead.
-lib_has_aac() {
-    local lib="$1" rc=2
-    if command -v python3 >/dev/null 2>&1; then
-        # Definitive, and needs only ctypes from the stdlib -- not the
-        # capstone/pyelftools the patcher itself requires.
-        python3 -c '
-import ctypes, os, sys
-try:
-    c = ctypes.CDLL(os.path.abspath(sys.argv[1]))
-    c.avcodec_find_decoder.restype = ctypes.c_void_p
-    sys.exit(0 if c.avcodec_find_decoder(0x15002) else 1)   # AV_CODEC_ID_AAC
-except OSError:
-    sys.exit(2)                                             # could not load
-' "$lib" 2>/dev/null
-        rc=$?
-        case "$rc" in 0) return 0 ;; 1) return 1 ;; esac
-    fi
-    # Fallback when the library will not load here (wrong glibc, missing deps).
-    # Blackmagic strip AAC at configure time, and every FFmpeg library embeds
-    # its configure line -- so their build is identifiable by its own flag.
-    grep -qa -- "--disable-decoder='aac" "$lib" && return 1
-    return 0
-}
 
 # e9patch appends an extra LOAD segment; stock Resolve has exactly 4.  This is
 # the authoritative signal: an earlier version also grepped for a marker string,
@@ -154,20 +131,24 @@ verify_backup() {                 # $1 = root -- 0 if the kept original is sound
 }
 
 # Release tarballs vendor capstone + pyelftools under vendor/pylibs so the only
-# hard requirement is a python3 interpreter.  A dev checkout falls back to a
+# Python requirement is 3.10+. A dev checkout falls back to a
 # virtualenv or whatever python3 has them installed.
 PYLIBS="$REPO/vendor/pylibs"
 pick_python() {
-    local p
-    for p in "$REPO/.venv/bin/python" python3; do
-        command -v "$p" >/dev/null 2>&1 || continue
-        if PYTHONPATH="$PYLIBS" "$p" -c 'import capstone, elftools' >/dev/null 2>&1; then
+    local p modules="${1:-patch}"
+    while true; do
+        for p in "$REPO/.venv/bin/python" python3 python3.14 python3.13 python3.12 python3.11 python3.10; do
+            command -v "$p" >/dev/null 2>&1 || continue
+            "$p" -c 'import sys; sys.exit(sys.version_info < (3, 10))' >/dev/null 2>&1 || continue
+            if [ "$modules" = patch ]; then
+                PYTHONPATH="$PYLIBS" "$p" -c 'import capstone; from elftools.elf.elffile import ELFFile' \
+                    >/dev/null 2>&1 || continue
+            fi
             printf '%s' "$p"; return 0
-        fi
+        done
+        wait_for_user "Install Python 3.10+ in another terminal. Patching also needs capstone and pyelftools.
+Release archives bundle those modules. For a checkout, run scripts/dev-setup.sh pylibs."
     done
-    die "need python3 with the 'capstone' and 'pyelftools' modules
-       (they are vendored in release tarballs under vendor/pylibs; from a git
-        checkout run: pip install capstone pyelftools)"
 }
 
 preflight() {
@@ -184,6 +165,7 @@ preflight() {
     done
     verify_payload
     PYTHON="$(pick_python)"
+    PYTHONPATH="$REPO:$PYLIBS" "$PYTHON" -m aacpatch.health --verify "$LIBS_SRC"
 }
 
 # The trampoline is compiled into the patched binary and the libs are installed
@@ -342,23 +324,23 @@ apply_libs() {
 }
 
 
-cmd_apply() {
+cmd_apply_staged() {
     local R="$1"
     check_root "$R"; preflight
-    info "Applying AAC fix to $R  (originals: $KEEP)"
+    if [ "$VERBOSE" = 1 ]; then info "Preparing AAC fix in $R (originals: $KEEP)"; fi
     apply_binary "$R"
     apply_libs   "$R"
     [ "$KEEP" = keep ] || warn "originals removed -- 'revert' will not work on this tree"
-    info "Done."
+    msg "Prepared the binary and all four AAC libraries."
 }
 
 # --- revert -------------------------------------------------------------
 
-cmd_revert() {
+cmd_revert_staged() {
     local R="$1" bin bak l shafile
     check_root "$R"
     bin="$R/$BIN_REL"; bak="$R/$BIN_BAK"; shafile="$(bak_sha_file "$R")"
-    info "Reverting AAC fix in $R"
+    msg 'Preparing original files for restoration.'
     if [ -f "$bak" ]; then
         # Restoring a truncated/corrupt backup over a working binary is the
         # worst thing this tool could do, so the backup is validated first.
@@ -384,57 +366,17 @@ cmd_revert() {
     else
         msg "no kept library originals to restore"
     fi
-    info "Done."
+    msg "Prepared all original files for restoration."
 }
 
 # --- status -------------------------------------------------------------
 
 cmd_status() {
-    local R="$1" bin l cur n_aac=0 n_ours=0
+    local R="$1" py
     check_root "$R"
-    bin="$R/$BIN_REL"
-    info "AAC-fix status for $R"
-    if is_patched "$bin"; then msg "binary:  PATCHED"; else msg "binary:  original"; fi
-    [ -f "$R/$BIN_BAK" ] && msg "         original kept ($BIN_BAK)"
-    for l in "${FFMPEG_LIBS[@]}"; do
-        cur="$R/libs/$l"
-        if [ ! -e "$cur" ]; then msg "lib:     $l  MISSING"; continue; fi
-        # Only libavcodec carries the decoder; the other three are replaced as a
-        # set because they must match it, so judge the set by that one.
-        case "$l" in
-            libavcodec.*)
-                if lib_has_aac "$cur"; then
-                    if sha_eq "$cur" "$LIBS_SRC/$l"; then
-                        msg "lib:     $l  AAC-enabled (this build)"; n_ours=$((n_ours+1))
-                    else
-                        msg "lib:     $l  AAC-enabled (a different build)"
-                    fi
-                    n_aac=$((n_aac+1))
-                else
-                    msg "lib:     $l  no AAC (Blackmagic's build)"
-                fi ;;
-            *)
-                if sha_eq "$cur" "$LIBS_SRC/$l"; then
-                    msg "lib:     $l  installed (this build)"; n_ours=$((n_ours+1))
-                else msg "lib:     $l  present"; fi
-                n_aac=$((n_aac+1)) ;;
-        esac
-    done
-    [ -d "$R/$LIB_BAK" ] && msg "         library originals kept ($LIB_BAK/)"
-    # Our libavcodec does not export the three AVS3 helpers Blackmagic's does,
-    # so it is not a drop-in for theirs on its own -- the four must match each
-    # other.  A half-swapped set loads until something touches AV3A.
-    if [ "$n_ours" -gt 0 ] && [ "$n_ours" -lt "${#FFMPEG_LIBS[@]}" ]; then
-        warn "mixed library set: $n_ours of ${#FFMPEG_LIBS[@]} are this build's.
-       These four must be installed together -- re-run apply."
-    fi
-    if is_patched "$bin" && [ "$n_aac" -eq "${#FFMPEG_LIBS[@]}" ]; then
-        info "AAC support: ACTIVE"
-    elif is_patched "$bin"; then
-        warn "binary patched but FFmpeg libs lack AAC -- audio will NOT decode"
-    else
-        info "AAC support: not installed"
-    fi
+    need_cmd readelf
+    py="$(pick_python runtime)"
+    PYTHONPATH="$REPO:$PYLIBS" "$py" -m aacpatch.health "$R" "$LIBS_SRC"
 }
 
 usage() {
@@ -447,6 +389,7 @@ usage() {
 main() {
     local cmd="${1:-}"; shift || true
     local root=""
+    local installer="" assume_yes=0 show_banner=1
     while [ $# -gt 0 ]; do
         case "$1" in
             --originals)
@@ -456,6 +399,11 @@ main() {
             --keep-originals)   KEEP=keep;   shift ;;
             --remove-originals) KEEP=remove; shift ;;
             --no-mkv)  MKV=0; shift ;;
+            --installer)
+                [ $# -ge 2 ] || die '--installer requires a .run file or directory'
+                installer="$2"; shift 2 ;;
+            --yes) assume_yes=1; shift ;;
+            --no-banner) show_banner=0; shift ;;
             -v|--verbose) VERBOSE=1; shift ;;
             -h|--help) usage 0 ;;
             --*) die "unknown option: $1" ;;
@@ -466,8 +414,47 @@ main() {
     # absolute paths keep every message unambiguous
     [ -n "$root" ] && [ -e "$root" ] && root="$(readlink -f "$root")"
     case "$cmd" in
-        apply)  cmd_apply  "$root" ;;
-        revert) cmd_revert "$root" ;;
+        apply|revert|recover|repair)
+            if [ "$cmd" = revert ] || [ "$cmd" = recover ]; then
+                [ -z "$installer" ] && [ "$assume_yes" = 0 ] || \
+                    die '--installer and --yes apply only to apply/repair'
+            fi
+            [ "$cmd" != repair ] || [ "$KEEP" = keep ] || \
+                die 'repair requires --originals keep'
+            check_root "$root"
+            need_cmd readelf
+            local py txargs=()
+            py="$(pick_python runtime)"
+            if [ "$show_banner" = 1 ]; then
+                PYTHONPATH="$REPO:$PYLIBS" "$py" -m aacpatch.installation "$root"
+            fi
+            wait_until_closed
+            [ "$MKV" = 1 ] || txargs+=(--no-mkv)
+            [ "$VERBOSE" = 0 ] || txargs+=(--verbose)
+            [ -z "$installer" ] || txargs+=(--installer "$installer")
+            [ "$assume_yes" = 0 ] || txargs+=(--yes)
+            if [ "$cmd" != recover ] && [ -d "$root/.aac-fix-transaction" ]; then
+                wait_for_user 'An interrupted operation was found. Continue to restore its previous files first.'
+                PYTHONPATH="$REPO:$PYLIBS" "$py" -m aacpatch.transaction \
+                    recover "$root" --script "$SELF"
+            fi
+            PYTHONPATH="$REPO:$PYLIBS" "$py" -m aacpatch.transaction \
+                "$cmd" "$root" --script "$SELF" --originals "$KEEP" "${txargs[@]}"
+            ;;
+        _apply) cmd_apply_staged "$root" ;;
+        _revert) cmd_revert_staged "$root" ;;
+        info)
+            check_root "$root"
+            local py
+            py="$(pick_python runtime)"
+            PYTHONPATH="$REPO:$PYLIBS" "$py" -m aacpatch.installation "$root"
+            ;;
+        check)
+            check_root "$root"
+            local py
+            py="$(pick_python patch)"
+            PYTHONPATH="$REPO:$PYLIBS" "$py" -m aacpatch.compatibility "$root"
+            ;;
         status) cmd_status "$root" ;;
         -h|--help|help|"") usage 0 ;;
         *) die "unknown subcommand: $cmd (try --help)" ;;

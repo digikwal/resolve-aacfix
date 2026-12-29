@@ -43,7 +43,7 @@ for lib in $FFMPEG_LIBS; do
         || bad "$lib soname=$got want=${WANT_SONAME[$lib]}"
     # $ORIGIN makes the set resolve each other from /opt/resolve/libs.  Without
     # it libavformat would bind to whatever libavcodec the system provides.
-    readelf -dW "$f" | grep -qE 'RUNPATH|RPATH.*\$ORIGIN' \
+    readelf -dW "$f" | grep -qE '\((RUNPATH|RPATH)\).*\[\$ORIGIN\]' \
         && ok "$lib RUNPATH=\$ORIGIN" \
         || bad "$lib has no \$ORIGIN RUNPATH"
 done

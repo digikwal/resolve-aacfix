@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build FFmpeg 6.0.1 shared libs as drop-in replacements for the ones Blackmagic
+# Build FFmpeg 6.1.7 shared libs as drop-in replacements for the ones Blackmagic
 # ships in /opt/resolve/libs, with AAC support re-enabled.
 #
 # Blackmagic's own configure line (recovered verbatim from the `--prefix` string
@@ -17,8 +17,9 @@
 # We keep every flag identical except that the five aac/ac3 stripping flags are
 # reduced to only the ac3 halves, so AAC decode/encode/parse/mux/demux comes back
 # while AC-3 stays exactly as Blackmagic had it (decoder on, encoder/muxer/demuxer
-# off).  Nothing else about the libraries changes -- that is what makes them a
-# safe swap rather than "some other FFmpeg".
+# off). Shared-library ABI majors remain 60/60/58/7, providing the
+# compatible ABI baseline. The maintained 6.1 branch also brings security fixes;
+# filenames are mapped back to Resolve's existing symlink targets during staging.
 #
 # The source tree must already have src/ffmpeg/patches/0001-av3a-demuxer-backport.patch
 # applied; scripts/dev-setup.sh and the release workflow both do that.  Without it
@@ -37,7 +38,7 @@
 #
 # Paths come from the environment so this is usable from a checkout, from CI, or
 # by hand:
-#   FFMPEG_SRC     FFmpeg source tree (checked out at n6.0.1, patch applied)
+#   FFMPEG_SRC     FFmpeg source tree (checked out at n6.1.7, patch applied)
 #   FFMPEG_BUILD   scratch build directory
 #   FFMPEG_PREFIX  install prefix; the libs land in $FFMPEG_PREFIX/lib
 #   FFMPEG_NO_CONTAINER=1
@@ -49,7 +50,7 @@ set -euo pipefail
 SELF="$(readlink -f "$0")"
 REPO="$(cd "$(dirname "$SELF")/../.." && pwd)"
 
-: "${FFMPEG_SRC:?set FFMPEG_SRC to the patched FFmpeg n6.0.1 source tree}"
+: "${FFMPEG_SRC:?set FFMPEG_SRC to the patched FFmpeg n6.1.7 source tree}"
 SRC="$(readlink -f "$FFMPEG_SRC")"
 BUILD="${FFMPEG_BUILD:-$PWD/_ffmpeg/build}"
 PREFIX="${FFMPEG_PREFIX:-$PWD/_ffmpeg/install}"
@@ -58,7 +59,7 @@ BUILD="$(readlink -f "$BUILD")"
 PREFIX="$(readlink -f "$PREFIX")"
 
 MAX_GLIBC=2.28
-FFMPEG_LIBS="libavcodec.so.60.3.100 libavformat.so.60.3.100 libavutil.so.58.2.100 libswscale.so.7.1.100"
+FFMPEG_SOURCE_LIBS="libavcodec.so.60.31.102 libavformat.so.60.16.101 libavutil.so.58.29.100 libswscale.so.7.5.100"
 if [ -r "$REPO/scripts/versions.sh" ]; then
     # shellcheck source=../../scripts/versions.sh
     . "$REPO/scripts/versions.sh"
@@ -131,7 +132,7 @@ make install
 if [ -x "$REPO/scripts/check-elf-compat.sh" ]; then
     printf '\n\033[1m==>\033[0m glibc floor\n'
     libs=()
-    for lib in $FFMPEG_LIBS; do libs+=("$PREFIX/lib/$lib"); done
+    for lib in $FFMPEG_SOURCE_LIBS; do libs+=("$PREFIX/lib/$lib"); done
     if ! "$REPO/scripts/check-elf-compat.sh" "$MAX_GLIBC" "${libs[@]}"; then
         echo >&2
         echo "These libraries reference a newer glibc than Resolve's own baseline" >&2

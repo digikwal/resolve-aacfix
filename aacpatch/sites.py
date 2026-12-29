@@ -56,6 +56,10 @@ SIGNATURES = [
     Signature(
         name="gate1_dispatch",
         pattern="41 81 ff 33 70 6d 2e 0f 84 ?? ?? ?? ??",     # cmp '.mp3'; je
+        # Studio 21.2.2 uses r12d instead of r15d for this dispatch. Match
+        # exactly one site across both layouts; never guess a register.
+        alternatives=("41 81 fc 33 70 6d 2e 0f 84 ?? ?? ?? ?? "
+                      "41 81 fc 45 4e 4f 4e 0f 84 ?? ?? ?? ??",),
         where="exec",
         kind="computed",
         desc="route 'aac ' fourcc to IOAudioFFMPEGCodec (via the '.mp3' branch)",

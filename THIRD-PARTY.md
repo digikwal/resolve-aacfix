@@ -26,11 +26,12 @@ license."). So the compiled `vendor/aacadd` is not GPL-encumbered.
 
 e9patch is by Gregory J. Duck et al., National University of Singapore.
 
-## FFmpeg 6.0.1 — LGPL-2.1-or-later
+## FFmpeg 6.1.7 — LGPL-2.1-or-later
 
 `prebuilt/ffmpeg-aac/libav{codec,format,util}.so.*`, `libswscale.so.*`.
 
-- Source: <https://github.com/FFmpeg/FFmpeg>, tag `n6.0.1`
+- Source: <https://github.com/FFmpeg/FFmpeg>, tag `n6.1.7`,
+  commit `64f08760e20e4b48b5278f1cc1f8829f3c198f5c`
 - Build recipe: `src/ffmpeg/build-ffmpeg.sh` (reproducible; it is the exact
   script CI runs)
 - Local modification: `src/ffmpeg/patches/0001-av3a-demuxer-backport.patch`
@@ -39,19 +40,21 @@ This is a plain LGPL build: **no** `--enable-gpl`, **no** `--enable-nonfree`, no
 external codec libraries. AAC decode uses FFmpeg's own native decoder.
 `scripts/check-ffmpeg-libs.sh` asserts this on every release build.
 
-The libraries are otherwise unmodified upstream FFmpeg. See
-`docs/ffmpeg-libs.md` for why these particular versions and configure flags.
+The patch also preserves Blackmagic's AVS3DA codec ID 86119, relocating the new
+6.1 AC4/OSQ IDs to private values 0x15800/0x15801 within this build. Libraries are
+packaged under Resolve's original filenames, retaining their upstream SONAMEs.
+See `docs/ffmpeg-libs.md` for compatibility and configure flags.
 
 ### AV3A demuxer backport — LGPL-2.1-or-later
 
 `src/ffmpeg/patches/0001-av3a-demuxer-backport.patch` adds
-`libavcodec/av3a.h` and `libavformat/av3adec.c`, ported back to the FFmpeg 6.0
+`libavcodec/av3a.h` and `libavformat/av3adec.c`, ported back to the FFmpeg 6.1
 API from OpenHarmony's FFmpeg fork.
 
 - Copyright (c) 2024 Shuai Liu, LGPL-2.1-or-later
 
 It exists because Blackmagic's bundled `libavformat` carries an AVS3 / "Audio
-Vivid" demuxer that upstream 6.0 does not have. Since we replace all four
+Vivid" demuxer that upstream 6.1 does not have. Since we replace all four
 libraries as a set, dropping it would silently remove a format Resolve ships
 with.
 
